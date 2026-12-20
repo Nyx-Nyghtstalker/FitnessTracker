@@ -545,3 +545,8 @@ pre.format { white-space: pre-wrap; font-size: 0.8235rem; background: var(--bg);
 .reminder-pick { display: flex; align-items: center; gap: 10px; flex: 1; min-height: 44px; cursor: pointer; }
 .reminder-pick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
 .time-in { flex: none; width: 7.5rem; }
+
+/* ---------- v1.1.1: merge selection screen ---------- */
+.merge-row input[type="checkbox"] { width: 24px; height: 24px; flex: none; accent-color: var(--accent); }
+.merge-row { cursor: pointer; }
+.merge-summary { font-weight: 600; margin: 14px 0 0 !important; }

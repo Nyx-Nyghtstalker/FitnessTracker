@@ -40,8 +40,19 @@ export function cleanCheckin(raw) {
   c.knee = intIn(raw.knee, 0, 10);
   if (typeof raw.note === 'string') c.note = raw.note.slice(0, 2000);
   if (typeof raw.updatedAt === 'string') c.updatedAt = raw.updatedAt;
+  // When each field was last changed (v1.1.1): a merge picks each field from the
+  // device that changed it last. Fields with no stamp fall back to updatedAt.
+  if (raw.fieldAt && typeof raw.fieldAt === 'object') {
+    const at = {};
+    for (const f of FIELDS) if (typeof raw.fieldAt[f] === 'string' && raw.fieldAt[f]) at[f] = raw.fieldAt[f];
+    if (Object.keys(at).length) c.fieldAt = at;
+  }
   return c;
 }
+
+// The time a field of a check-in last changed: its own stamp, else the day's updatedAt.
+export const fieldTime = (c, f) => c?.fieldAt?.[f] || c?.updatedAt || '';
+export const isBlank = (f, v) => (f === 'note' ? !String(v ?? '').trim() : v == null);
 
 export function isEmpty(c) {
   return FIELDS.every((f) => (f === 'note' ? !c.note.trim() : c[f] == null));
@@ -100,10 +111,17 @@ export function getCheckin(data, date) {
 // Set one field (null clears it). Returns new data; drops the day if it ends up empty.
 export function setField(data, date, field, value, now = new Date()) {
   if (!FIELDS.includes(field)) throw new Error(`Unknown field ${field}`);
-  const next = cleanCheckin({ ...getCheckin(data, date), [field]: value });
+  const before = getCheckin(data, date);
+  const next = cleanCheckin({ ...before, [field]: value });
   const checkins = { ...(data.checkins || {}) };
-  if (isEmpty(next)) delete checkins[date];
-  else checkins[date] = { ...next, updatedAt: now.toISOString() };
+  if (isEmpty(next)) { delete checkins[date]; return { ...data, checkins }; }
+  const iso = now.toISOString();
+  // Stamp this field now; fields from before v1.1.1 keep the day's old time, so they
+  // don't look newly changed just because another field was.
+  const fieldAt = { ...(before.fieldAt || {}) };
+  for (const f of FIELDS) if (!fieldAt[f] && !isBlank(f, before[f]) && before.updatedAt) fieldAt[f] = before.updatedAt;
+  fieldAt[field] = iso;
+  checkins[date] = { ...next, fieldAt, updatedAt: iso };
   return { ...data, checkins };
 }
 

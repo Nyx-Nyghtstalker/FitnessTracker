@@ -1,7 +1,7 @@
 // Offline support: cache every app file on install, serve from cache first.
 // To ship an update: bump CACHE_VERSION (and js/version.js). The phone picks up
 // the new sw.js next time the app is opened online, then shows "New version ready".
-const CACHE_VERSION = '1.1.0';
+const CACHE_VERSION = '1.1.1';
 const CACHE = `fitness-${CACHE_VERSION}`;
 const ASSETS = [
   './',

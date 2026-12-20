@@ -65,13 +65,14 @@ function route() {
   if (page !== 'session') stopSession(device);
   nav.hidden = page === 'play' || page === 'session';
   const tab = ['recipe', 'recipe-edit', 'recipe-new', 'recipe-import', 'shopping', 'calibration'].includes(page) ? 'meals' : page === 'photos' ? 'body'
-    : ['stretch', 'levels', 'skills', 'history', 'session'].includes(page) ? 'train' : page || 'today';
+    : ['stretch', 'levels', 'skills', 'history', 'session'].includes(page) ? 'train' : page === 'merge' ? 'settings' : page || 'today';
   for (const a of nav.querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.page === tab ? 'page' : 'false');
   app.replaceChildren();
   window.scrollTo(0, 0);
   renderedDay = S.today(data);
   if (page === 'play' && findRoutine(arg)) return startPlayer(findRoutine(arg));
   if (page === 'settings') return renderSettings();
+  if (page === 'merge') return renderMergeScreen();
   const ctx = {
     arg,
     today: renderedDay,
@@ -338,7 +339,7 @@ function renderSettings() {
       h('div', { class: 'btn-pair' },
         h('button', { class: 'btn ghost', id: 'restore-btn', onclick: () => fileInput.click() }, 'Restore from backup'),
         h('button', { class: 'btn ghost', id: 'merge-btn', onclick: () => mergeInput.click() }, 'Merge backup')),
-      h('p', { class: 'muted small-print', id: 'merge-note' }, 'Restore replaces everything here with the file. Merge adds what the file has and this device doesn\u2019t, and where both have the same entry keeps the newer one. Merge never deletes anything, so you can move data between your phone and computer both ways. A photo backup can be merged here too.'),
+      h('p', { class: 'muted small-print', id: 'merge-note' }, 'Restore replaces everything here with the file. Merge lets you tick which parts of the file to bring in, then adds what this device doesn\u2019t have and, where both have the same entry, keeps the newer one. Merge never deletes anything, so you can move data between your phone and computer both ways. A photo backup can be merged here too.'),
       fileInput,
       mergeInput,
       localStorage.getItem(S.UNDO_KEY)
@@ -566,7 +567,11 @@ function onUndoImport() {
   route();
 }
 
-// ---------- merge sync (v1.1, D-039) ----------
+// ---------- merge sync (v1.1, D-039; selection screen v1.1.1) ----------
+// Picking a file opens #/merge: a checkbox per section, the summary for the ticked ones,
+// then Merge. The file's contents wait in `pendingMerge` (only for this visit).
+let pendingMerge = null;
+
 async function onMergeFile(e) {
   const file = e.target.files?.[0];
   e.target.value = '';
@@ -575,30 +580,91 @@ async function onMergeFile(e) {
     const text = await file.text();
     let kind = null;
     try { kind = JSON.parse(text)?.kind; } catch { /* parseBackup explains */ }
-    if (kind === P.PHOTO_BACKUP_KIND) return await mergePhotos(text);
-    const { exportedAt, data: incoming } = S.parseBackup(text);
-    const result = Y.mergeData(data, incoming);
-    if (!result.totalAdded && !result.totalUpdated) { toast(Y.mergeSummary(result)); return; }
-    const when = exportedAt ? new Date(exportedAt).toLocaleString() : 'an unknown date';
-    if (!confirm(`Merge the backup from ${when} into this device?\n\n${Y.mergeSummary(result)}\n\nYou can undo this.`)) return;
-    setData(S.applyMerged(localStorage, result.data));
-    route();
-    toast(`Merged: ${result.totalAdded} added, ${result.totalUpdated} updated.`, { label: 'Undo', fn: onUndoImport });
+    if (kind === P.PHOTO_BACKUP_KIND) {
+      const { exportedAt, photos } = P.parsePhotoBackup(text);
+      let existing;
+      try { existing = await P.allPhotos(); } catch { toast('Photo storage isn\u2019t available here.'); return; }
+      pendingMerge = { photos: true, exportedAt, existing, plan: Y.planPhotoMerge(existing, photos) };
+    } else {
+      const { exportedAt, data: incoming } = S.parseBackup(text);
+      pendingMerge = { photos: false, exportedAt, incoming, counts: Y.sectionCounts(Y.mergeData(data, incoming)) };
+    }
+    location.hash = '#/merge';
   } catch (err) {
     toast(err.message || "Couldn't read that file.");
   }
 }
 
+function renderMergeScreen() {
+  const pm = pendingMerge;
+  if (!pm) { location.replace('#/settings'); return; }
+  const when = pm.exportedAt ? new Date(pm.exportedAt).toLocaleString() : 'an unknown date';
+  // What each section would bring: { added, updated }, or null when the file has none of it.
+  const counts = (id) => {
+    const s = Y.SECTIONS.find((x) => x.id === id);
+    if (pm.photos) return s.photos ? { added: pm.plan.add.length, updated: pm.plan.replace.length } : null;
+    if (s.photos) return null;
+    return Y.sectionHasData(pm.incoming, id) ? pm.counts[id] : null;
+  };
+  const boxes = [];
+  const summary = h('p', { class: 'merge-summary', id: 'merge-summary', 'aria-live': 'polite' });
+  const apply = h('button', { type: 'button', class: 'btn', id: 'merge-apply', onclick: () => applyMerge(ticked()) }, 'Merge');
+  const ticked = () => boxes.filter((b) => b.checked && !b.disabled).map((b) => b.dataset.section);
+  const paint = () => {
+    let a = 0;
+    let u = 0;
+    for (const id of ticked()) { const c = counts(id); a += c.added; u += c.updated; }
+    summary.textContent = !ticked().length ? 'Nothing ticked.' : a || u ? `${a} added, ${u} updated.` : 'Nothing new in the ticked sections.';
+    apply.disabled = !(a || u);
+  };
+  const rows = Y.SECTIONS.map((s) => {
+    const c = counts(s.id);
+    const box = h('input', { type: 'checkbox', id: `merge-s-${s.id}`, 'data-section': s.id, disabled: !c, checked: !!c && !s.startOff, onchange: paint });
+    boxes.push(box);
+    const detail = !c ? (s.photos ? 'Photos have their own backup file: pick it with Merge backup.' : 'Not in this file.')
+      : c.added || c.updated ? `${c.added} added, ${c.updated} updated` : 'Nothing new';
+    return h('label', { class: 'row merge-row', for: `merge-s-${s.id}` },
+      h('span', {}, s.label, h('small', { class: 'muted block' }, detail,
+        s.id === 'settings' ? '. Voice, beeps and spoken names always stay as they are on each device.' : '')),
+      box);
+  });
+  const setAll = (on) => { for (const b of boxes) if (!b.disabled) b.checked = on; paint(); };
+  app.append(
+    h('p', { class: 'back' }, h('a', { href: '#/settings', id: 'merge-cancel' }, '\u2039 Settings')),
+    h('header', { class: 'page-head' }, h('h1', {}, 'Merge backup'),
+      h('p', { class: 'muted' }, `From the ${pm.photos ? 'photo backup' : 'backup'} of ${when}. Tick what to bring in. Unticked sections stay exactly as they are here. Nothing here is deleted, and you can undo the merge.`)),
+    h('section', { class: 'panel', id: 'merge-screen' },
+      h('div', { class: 'btn-pair' },
+        h('button', { type: 'button', class: 'btn ghost', id: 'merge-all', onclick: () => setAll(true) }, 'Select all'),
+        h('button', { type: 'button', class: 'btn ghost', id: 'merge-none', onclick: () => setAll(false) }, 'Select none')),
+      rows,
+      summary,
+      apply,
+      h('a', { class: 'btn ghost', href: '#/settings' }, 'Cancel')));
+  paint();
+}
+
+async function applyMerge(sections) {
+  const pm = pendingMerge;
+  if (!pm || !sections.length) return;
+  if (pm.photos) return applyPhotoMerge(pm);
+  try {
+    const result = Y.mergeData(data, pm.incoming, { sections });
+    setData(S.applyMerged(localStorage, result.data));
+    pendingMerge = null;
+    location.hash = '#/settings';
+    toast(`Merged: ${result.totalAdded} added, ${result.totalUpdated} updated.`, { label: 'Undo', fn: onUndoImport });
+  } catch (err) {
+    toast(err?.name === 'QuotaExceededError' ? 'The phone is out of space, so nothing was merged.' : (err.message || 'Couldn\u2019t merge that file.'));
+  }
+}
+
 // A photo backup: add missing photos, and where both have the same date and pose keep the newer.
-async function mergePhotos(text) {
-  const { exportedAt, photos } = P.parsePhotoBackup(text);
-  let existing;
-  try { existing = await P.allPhotos(); } catch { toast('Photo storage isn\u2019t available here.'); return; }
-  const plan = Y.planPhotoMerge(existing, photos);
-  if (!plan.add.length && !plan.replace.length) { toast('Nothing new: every photo in that backup is already here.'); return; }
-  const when = exportedAt ? new Date(exportedAt).toLocaleString() : 'an unknown date';
-  if (!confirm(`Merge the photo backup from ${when}?\n\n${plan.add.length} added, ${plan.replace.length} updated (the backup's photo was newer). Nothing here is deleted.\n\nYou can undo this until you leave this screen.`)) return;
+async function applyPhotoMerge(pm) {
+  const { plan, existing } = pm;
   const before = existing.filter((p) => plan.replace.some((r) => r.id === p.id));
+  pendingMerge = null;
+  location.hash = '#/settings';
   try {
     for (const p of [...plan.add, ...plan.replace]) await P.savePhoto(p, p.bytes);
   } catch (err) {
