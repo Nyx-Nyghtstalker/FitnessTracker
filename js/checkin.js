@@ -1,0 +1,144 @@
+// Daily check-in: data rules and the week summary. No DOM.
+import { addDays, isDateString, parseDate, weekStart } from './dates.js';
+
+export const WORKOUTS = [
+  { id: 'A', label: 'A', short: 'A' },
+  { id: 'B', label: 'B', short: 'B' },
+  { id: '10min', label: '10-min', short: '10' },
+  { id: 'walk', label: 'Walk', short: 'W' },
+  { id: 'rest', label: 'Rest', short: 'R' },
+  { id: 'off', label: 'Off', short: 'Off' },
+];
+// Decided 2026-12-19: A, B and the 10-minute bad-day session count toward
+// the weekly target. Walks are shown separately. Rest and off never count.
+export const COUNTS_AS_WORKOUT = new Set(['A', 'B', '10min']);
+export const PROTEIN = [
+  { id: 'hit', label: 'Hit' },
+  { id: 'close', label: 'Close' },
+  { id: 'missed', label: 'Missed' },
+];
+export const DEFAULT_WEEKLY_TARGET = 3;
+
+export const FIELDS = ['workout', 'steps', 'protein', 'water', 'stretched', 'energy', 'knee', 'note'];
+
+export function emptyCheckin() {
+  return { workout: null, steps: null, protein: null, water: null, stretched: null, energy: null, knee: null, note: '' };
+}
+
+const intIn = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+
+// Keep only valid values; anything odd becomes "not filled in".
+export function cleanCheckin(raw) {
+  const c = emptyCheckin();
+  if (!raw || typeof raw !== 'object') return c;
+  if (WORKOUTS.some((w) => w.id === raw.workout)) c.workout = raw.workout;
+  c.steps = intIn(raw.steps, 0, 200000);
+  if (PROTEIN.some((p) => p.id === raw.protein)) c.protein = raw.protein;
+  if (typeof raw.water === 'number' && raw.water >= 0 && raw.water <= 20) c.water = Math.round(raw.water * 100) / 100;
+  if (typeof raw.stretched === 'boolean') c.stretched = raw.stretched;
+  c.energy = intIn(raw.energy, 1, 5);
+  c.knee = intIn(raw.knee, 0, 10);
+  if (typeof raw.note === 'string') c.note = raw.note.slice(0, 2000);
+  if (typeof raw.updatedAt === 'string') c.updatedAt = raw.updatedAt;
+  return c;
+}
+
+export function isEmpty(c) {
+  return FIELDS.every((f) => (f === 'note' ? !c.note.trim() : c[f] == null));
+}
+
+export function cleanCheckins(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [date, entry] of Object.entries(raw)) {
+    if (!isDateString(date)) continue;
+    const c = cleanCheckin(entry);
+    if (!isEmpty(c)) out[date] = c;
+  }
+  return out;
+}
+
+export function getCheckin(data, date) {
+  return cleanCheckin(data.checkins?.[date]);
+}
+
+// Set one field (null clears it). Returns new data; drops the day if it ends up empty.
+export function setField(data, date, field, value, now = new Date()) {
+  if (!FIELDS.includes(field)) throw new Error(`Unknown field ${field}`);
+  const next = cleanCheckin({ ...getCheckin(data, date), [field]: value });
+  const checkins = { ...(data.checkins || {}) };
+  if (isEmpty(next)) delete checkins[date];
+  else checkins[date] = { ...next, updatedAt: now.toISOString() };
+  return { ...data, checkins };
+}
+
+// Stretched: what was set, otherwise "yes" if the stretch timer logged a session that day.
+export function stretchedOn(data, date) {
+  const set = getCheckin(data, date).stretched;
+  if (set !== null) return { value: set, auto: false };
+  const logged = (data.stretchLog || []).some((e) => e.date === date);
+  return { value: logged ? true : null, auto: logged };
+}
+
+// Text box parsers: accept "2,5" as well as "2.5", and "8,000" / "8 000" steps.
+export function parseWater(text) {
+  const t = String(text).trim().replace(',', '.');
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n <= 20 ? Math.round(n * 100) / 100 : undefined;
+}
+
+export function parseSteps(text) {
+  const t = String(text).trim().replace(/[\s,.']/g, '');
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isInteger(n) && n >= 0 && n <= 200000 ? n : undefined;
+}
+
+const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+// Summary of the Monday-to-Sunday week containing `date`.
+// Partial credit everywhere: counts "so far", never a pass/fail.
+export function weekSummary(data, date, today, target = DEFAULT_WEEKLY_TARGET) {
+  const start = weekStart(date);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(start, i);
+    const c = getCheckin(data, d);
+    days.push({
+      date: d,
+      weekday: parseDate(d).toLocaleDateString(undefined, { weekday: 'narrow' }),
+      dayOfMonth: parseDate(d).getDate(),
+      future: d > today,
+      isToday: d === today,
+      hasCheckin: !!data.checkins?.[d],
+      checkin: c,
+      stretched: stretchedOn(data, d).value === true,
+    });
+  }
+  const sofar = days.filter((d) => !d.future);
+  const cs = sofar.map((d) => d.checkin);
+  const pick = (f) => cs.map((c) => c[f]).filter((v) => v != null);
+  const workouts = cs.filter((c) => COUNTS_AS_WORKOUT.has(c.workout)).length;
+  return {
+    start,
+    end: addDays(start, 6),
+    days,
+    daysSoFar: sofar.length,
+    target,
+    workouts,
+    workoutProgress: Math.min(1, workouts / target),
+    walks: cs.filter((c) => c.workout === 'walk').length,
+    protein: {
+      hit: cs.filter((c) => c.protein === 'hit').length,
+      close: cs.filter((c) => c.protein === 'close').length,
+      logged: pick('protein').length,
+    },
+    stretchedDays: sofar.filter((d) => d.stretched).length,
+    avgWater: avg(pick('water')),
+    avgSteps: avg(pick('steps')),
+    avgEnergy: avg(pick('energy')),
+    avgKnee: avg(pick('knee')),
+    checkinDays: sofar.filter((d) => d.hasCheckin).length,
+  };
+}
