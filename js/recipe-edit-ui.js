@@ -125,5 +125,6 @@ export function renderImport(app, ctx) {
       h('summary', {}, 'The format'),
       h('pre', { class: 'format' }, C.FORMAT_HELP),
       h('p', { class: 'muted small-print' }, 'To ask Claude for one: “Give me a recipe for … in this format”, and paste the format above. ',
-        h('a', { href: 'docs/RECIPE-IMPORT.md', id: 'import-guide', target: '_blank', rel: 'noopener' }, 'The full guide, with a ready-made prompt'), '.')));
+        // v1.1: a plain text page with only the prompt, to open and copy on a computer.
+        h('a', { href: 'recipe-prompt.txt', id: 'import-guide', target: '_blank', rel: 'noopener' }, 'The ready-made prompt, as plain text'), '.')));
 }

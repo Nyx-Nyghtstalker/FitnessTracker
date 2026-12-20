@@ -2,7 +2,7 @@
 import { h, fill } from './dom.js';
 import * as M from './meals.js';
 import * as C from './custom-recipes.js';
-import { parseDate } from './dates.js';
+import { parseDate, addDays } from './dates.js';
 import { signed } from './body.js';
 
 const fmtDay = (d) => parseDate(d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -85,6 +85,7 @@ export function renderMeals(app, ctx) {
         h('a', { class: 'btn ghost small', href: '#/calibration' }, 'Calorie check'),
         h('a', { class: 'btn ghost small', href: '#/recipe-new', id: 'new-recipe' }, 'New recipe'),
         h('a', { class: 'btn ghost small', href: '#/recipe-import', id: 'import-recipe' }, 'Import recipe')),
+      repeatYesterday(ctx, draw),
       quickAdd(ctx, draw),
       favs.length ? h('section', { class: 'panel' }, h('h2', {}, 'Favorites'), h('ul', { class: 'recipes' }, favs.map((r) => recipeRow(ctx, r, draw)))) : null,
       recents.length ? h('section', { class: 'panel' }, h('h2', {}, 'Recent'),
@@ -107,6 +108,24 @@ export function renderMeals(app, ctx) {
   };
   ctx.refresh = draw;
   draw();
+}
+
+// "Repeat yesterday" (v1.1): one tap logs everything from the day before again.
+// "Yesterday" follows Settings > Day starts at, like every other date in the app.
+function repeatYesterday(ctx, after) {
+  const from = addDays(ctx.today, -1);
+  const t = M.dayTotals(ctx.getData(), from);
+  if (!t.count) return null;
+  return h('div', { class: 'repeat-day' },
+    h('button', { type: 'button', class: 'btn ghost', id: 'repeat-yesterday', onclick: () => {
+      let res;
+      ctx.update((d) => { res = M.repeatDay(d, { from, to: ctx.today }); return res.data; });
+      const ids = res.entries.map((e) => e.id);
+      ctx.toast(`Logged yesterday\u2019s ${ids.length} item${ids.length === 1 ? '' : 's'} again`, {
+        label: 'Undo', fn: () => { ctx.update((d) => M.removeMeals(d, ids)); ctx.refresh?.(); },
+      });
+      after?.();
+    } }, `Repeat yesterday (${t.count} item${t.count === 1 ? '' : 's'}, ${kcalStr(t.kcal)})`));
 }
 
 function quickAdd(ctx, after) {

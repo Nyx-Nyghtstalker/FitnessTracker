@@ -1,5 +1,5 @@
 // Daily check-in: data rules and the week summary. No DOM.
-import { addDays, isDateString, parseDate, weekStart } from './dates.js';
+import { addDays, isDateString, parseDate, weekStart, updatedOf } from './dates.js';
 
 export const WORKOUTS = [
   { id: 'A', label: 'A', short: 'A' },
@@ -53,9 +53,44 @@ export function cleanCheckins(raw) {
   for (const [date, entry] of Object.entries(raw)) {
     if (!isDateString(date)) continue;
     const c = cleanCheckin(entry);
-    if (!isEmpty(c)) out[date] = c;
+    if (!isEmpty(c)) out[date] = { ...c, updatedAt: updatedOf({ ...c, date }) }; // v1.1: every day has a timestamp (merge sync)
   }
   return out;
+}
+
+// ---------- one-tap check-in (v1.1) ----------
+// The fields that tend to repeat day to day. Workout, stretched and the note are left
+// alone: they differ most days, and workout and stretched fill in by themselves.
+export const PREFILL_FIELDS = ['steps', 'protein', 'water', 'energy', 'knee'];
+
+// The most recent check-in before `date` that has any of the prefill fields.
+export function lastCheckinBefore(data, date) {
+  const days = Object.keys(data.checkins || {}).filter((d) => d < date).sort().reverse();
+  for (const d of days) {
+    const c = getCheckin(data, d);
+    if (PREFILL_FIELDS.some((f) => c[f] != null)) return { date: d, checkin: c };
+  }
+  return null;
+}
+
+// Copy the last check-in's values into the empty fields of `date`. Never overwrites
+// what is already filled in. Returns { data, from, fields } (fields: what was filled).
+export function prefillFromLast(data, date, now = new Date()) {
+  const last = lastCheckinBefore(data, date);
+  if (!last) return { data, from: null, fields: [] };
+  const cur = getCheckin(data, date);
+  const fields = PREFILL_FIELDS.filter((f) => cur[f] == null && last.checkin[f] != null);
+  let next = data;
+  for (const f of fields) next = setField(next, date, f, last.checkin[f], now);
+  return { data: next, from: last.date, fields };
+}
+
+// Put the day's check-in back as it was before a prefill (for Undo).
+export function restoreCheckin(data, date, before, now = new Date()) {
+  const checkins = { ...(data.checkins || {}) };
+  if (!before) delete checkins[date];
+  else checkins[date] = { ...before, updatedAt: now.toISOString() };
+  return { ...data, checkins };
 }
 
 export function getCheckin(data, date) {

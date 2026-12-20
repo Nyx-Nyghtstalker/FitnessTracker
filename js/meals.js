@@ -1,6 +1,6 @@
 // Meal logging, favorites, recents, daily totals, calorie calibration and the
 // shopping list. Pure functions, no DOM. Recipe data comes in as arguments.
-import { addDays, isDateString, weekStart } from './dates.js';
+import { addDays, isDateString, weekStart, updatedOf } from './dates.js';
 
 export const PORTIONS = [0.5, 1, 1.5];
 // Blank (null) until set once in Settings > Food targets: no personal numbers in the code (v1.0.2).
@@ -41,6 +41,7 @@ export function cleanMeal(e) {
     protein,
     carbs: num(e.carbs, 0, 2000),
     fat: num(e.fat, 0, 1000),
+    updatedAt: updatedOf(e),
   };
 }
 
@@ -49,7 +50,8 @@ export function cleanMeals(raw) {
 }
 
 let counter = 0;
-const newId = (now) => `m${now.getTime().toString(36)}${(counter++).toString(36)}`;
+// The random tail keeps ids from two devices apart (merge sync, v1.1).
+const newId = (now) => `m${now.getTime().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 export function logRecipe(data, { recipe, per, portion, date, now = new Date() }) {
   if (!PORTIONS.includes(portion)) throw new Error('Portion must be ½, 1 or 1½');
@@ -89,6 +91,23 @@ export function relog(data, item, { recipes, nutrition = {}, date, now = new Dat
     }
   }
   return logCustom(data, item, date, now);
+}
+
+// "Repeat yesterday" (v1.1): log every item from `from` again on `to`, in the order they
+// were eaten, exactly as eaten (same portion and numbers), so the total matches what the
+// button showed. Returns { data, entries } (the new entries, for Undo).
+export function repeatDay(data, { from, to, now = new Date() }) {
+  const items = mealsOn(data, from).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+  const entries = items.map((m, i) => {
+    const at = new Date(now.getTime() + i).toISOString(); // a millisecond apart, so the copies keep the order
+    return cleanMeal({ ...m, id: newId(now), date: to, at, updatedAt: at });
+  }).filter(Boolean);
+  return { data: { ...data, meals: [...(data.meals || []), ...entries] }, entries };
+}
+
+export function removeMeals(data, ids) {
+  const drop = new Set(ids);
+  return { ...data, meals: (data.meals || []).filter((m) => !drop.has(m.id)) };
 }
 
 export function removeMeal(data, id) {

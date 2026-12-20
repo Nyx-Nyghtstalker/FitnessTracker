@@ -1,7 +1,7 @@
 // All app data lives in one JSON blob in localStorage on the phone.
 // Backup = that blob wrapped with a small header, exported as a .json file.
 import { cleanVoice } from './voices.js';
-import { localDate, logicalDay, addDays, parseDate, isDateString, DEFAULT_DAY_START_HOUR, isValidStartHour } from './dates.js';
+import { localDate, logicalDay, addDays, parseDate, isDateString, DEFAULT_DAY_START_HOUR, isValidStartHour, updatedOf } from './dates.js';
 import { cleanCheckins, DEFAULT_WEEKLY_TARGET } from './checkin.js';
 import { cleanMeals, cleanShopping, cleanTargets } from './meals.js';
 import { cleanWeighIns, cleanWaists, cleanBody } from './body.js';
@@ -20,13 +20,16 @@ export const UNDO_KEY = 'fitnessTracker.v1.beforeImport';
 // 5 = adds the workout log: sessions, levels, skill holds and tests, the session in
 // progress, and workout settings (v0.5).
 // 6 = adds my own recipes and edits to the built-in ones (v1.0, D-029).
-export const SCHEMA = 6;
+// 7 = merge sync (v1.1, D-039): every entry has a stable id and an updatedAt time
+// (stretch sessions gain an id made from when they happened), and `stamps` records when
+// each setting, level, skill test and shopping-list count last changed.
+export const SCHEMA = 7;
 export const APP_ID = 'FitnessTracker';
 
 export function defaultData() {
   return {
     schema: SCHEMA,
-    stretchLog: [], // { date: 'YYYY-MM-DD', at: ISO time, routineId, seconds, finished }
+    stretchLog: [], // { id, date: 'YYYY-MM-DD', at: ISO time, routineId, seconds, finished, updatedAt }
     checkins: {}, // 'YYYY-MM-DD' -> { workout, steps, protein, water, stretched, energy, knee, note, updatedAt }
     meals: [], // { id, date, at, recipeId|null, name, portion, kcal, protein, carbs, fat } (numbers as eaten)
     favorites: [], // recipe ids
@@ -43,6 +46,29 @@ export function defaultData() {
     customRecipes: [], // my own recipes, see js/custom-recipes.js (ids start with "my-")
     recipeEdits: {}, // built-in recipe id -> my edited version ("Reset to original" deletes it)
     lastBackupAt: null,
+    backupNudgeOffAt: null, // when the "time for a backup" line on Today was last dismissed (v1.1)
+    stamps: {}, // 'settings.dayStartHour' etc. -> ISO time it last changed (v1.1, merge sync; js/sync.js)
+  };
+}
+
+const isoOrNull = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : null);
+function cleanStamps(raw) {
+  const out = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) for (const [k, v] of Object.entries(raw)) if (isoOrNull(v)) out[k] = v;
+  return out;
+}
+
+// Stretch sessions had no id before schema 7. The id is made from when it happened,
+// so the same session gets the same id on every device (merge sync).
+function cleanStretch(e) {
+  if (!isLogEntry(e)) return null;
+  const at = typeof e.at === 'string' ? e.at : null;
+  return {
+    id: typeof e.id === 'string' && e.id ? e.id : `st-${at || e.date}-${e.routineId}`,
+    date: e.date, at, routineId: e.routineId,
+    seconds: Number.isFinite(e.seconds) ? e.seconds : 0,
+    finished: !!e.finished,
+    updatedAt: updatedOf(e),
   };
 }
 
@@ -50,7 +76,8 @@ export function defaultData() {
 // This is also the migration: older data simply gains the empty newer parts
 // (schema 1 -> checkins; schema 2 -> meals, favorites, shopping, targets;
 // schema 3 -> weigh-ins, waists, body goals; schema 4 -> the workout log;
-// schema 5 -> custom recipes and recipe edits).
+// schema 5 -> custom recipes and recipe edits; schema 6 -> ids and updatedAt times on
+// every entry, filled in by the clean functions, and empty stamps).
 export function normalize(raw) {
   const base = defaultData();
   if (!raw || typeof raw !== 'object') return base;
@@ -69,7 +96,7 @@ export function normalize(raw) {
     ...base,
     ...raw,
     schema: SCHEMA,
-    stretchLog: Array.isArray(raw.stretchLog) ? raw.stretchLog.filter(isLogEntry) : [],
+    stretchLog: Array.isArray(raw.stretchLog) ? dedupe(raw.stretchLog.map(cleanStretch).filter(Boolean)) : [],
     checkins: cleanCheckins(raw.checkins),
     meals: cleanMeals(raw.meals),
     favorites: Array.isArray(raw.favorites) ? [...new Set(raw.favorites.filter((f) => typeof f === 'string'))] : [],
@@ -85,8 +112,16 @@ export function normalize(raw) {
     customRecipes: cleanCustomRecipes(raw.customRecipes),
     recipeEdits: cleanRecipeEdits(raw.recipeEdits),
     settings,
+    lastBackupAt: isoOrNull(raw.lastBackupAt),
+    backupNudgeOffAt: isoOrNull(raw.backupNudgeOffAt),
+    stamps: cleanStamps(raw.stamps),
   };
 }
+
+const dedupe = (list) => {
+  const seen = new Set();
+  return list.filter((e) => !seen.has(e.id) && seen.add(e.id));
+};
 
 function isLogEntry(e) {
   return e && typeof e === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && typeof e.routineId === 'string';
@@ -111,7 +146,7 @@ export function today(data, now = new Date()) {
 }
 
 export function addStretch(data, { routineId, seconds, finished }, now = new Date()) {
-  const entry = { date: today(data, now), at: now.toISOString(), routineId, seconds, finished };
+  const entry = cleanStretch({ date: today(data, now), at: now.toISOString(), routineId, seconds, finished });
   return { ...data, stretchLog: [...data.stretchLog, entry] };
 }
 
@@ -163,6 +198,59 @@ export function importBackup(store, text) {
   if (current) store.setItem(UNDO_KEY, current);
   save(store, data);
   return { exportedAt, data };
+}
+
+// Merge (v1.1): save the already-merged data (js/sync.js mergeData), keeping the old
+// data under UNDO_KEY, so "Undo" works the same as after a restore.
+// If the save fails (phone out of space), the undo copy is put back as it was and the error rethrown.
+export function applyMerged(store, merged) {
+  const current = store.getItem(STORAGE_KEY);
+  const oldUndo = store.getItem(UNDO_KEY);
+  if (current) store.setItem(UNDO_KEY, current);
+  else store.removeItem(UNDO_KEY); // never leave an older restore's copy for Undo to bring back
+  try {
+    save(store, merged);
+  } catch (err) {
+    if (oldUndo === null) store.removeItem(UNDO_KEY); else store.setItem(UNDO_KEY, oldUndo);
+    throw err;
+  }
+  return merged;
+}
+
+// ---------- backup nudge on Today (v1.1) ----------
+export const BACKUP_NUDGE_DAYS = 7;
+const DAY_MS = 86400000;
+
+// The day of the oldest thing logged, or null with nothing logged yet.
+function firstLoggedDay(data) {
+  const dates = [
+    ...Object.keys(data.checkins || {}),
+    ...['meals', 'weighIns', 'waists', 'sessions', 'holds', 'stretchLog'].flatMap((k) => (data[k] || []).map((e) => e.date)),
+  ].filter(isDateString).sort();
+  return dates[0] || null;
+}
+
+// null (nothing to show) or { days, never }. Shown when the last backup is 7 or more days
+// old, or there has never been one and the oldest entry is 7 or more days old. Dismissing
+// it hides it for another 7 days.
+export function backupNudge(data, now = new Date()) {
+  const off = data.backupNudgeOffAt ? Date.parse(data.backupNudgeOffAt) : NaN;
+  if (now - off < BACKUP_NUDGE_DAYS * DAY_MS) return null;
+  const last = data.lastBackupAt ? Date.parse(data.lastBackupAt) : NaN;
+  if (Number.isFinite(last)) {
+    const days = Math.floor((now - last) / DAY_MS);
+    return days >= BACKUP_NUDGE_DAYS ? { days, never: false } : null;
+  }
+  const first = firstLoggedDay(data);
+  if (!first) return null;
+  const days = Math.floor((now - parseDate(first)) / DAY_MS);
+  return days >= BACKUP_NUDGE_DAYS ? { days, never: true } : null;
+}
+
+export function backupNudgeText(n) {
+  if (n.never) return 'You haven\u2019t saved a backup yet. Tap to save one.';
+  const weeks = Math.floor(n.days / 7);
+  return `It\u2019s been ${weeks <= 1 ? 'a week' : `${weeks} weeks`} since your last backup. Tap to save one.`;
 }
 
 export function undoImport(store) {

@@ -1,6 +1,6 @@
 // Weight and waist: entries, the 7-day average trend, and the 4-week check-in.
 // Pure functions, no DOM. Weight in lb, waist in inches.
-import { addDays, isDateString } from './dates.js';
+import { addDays, isDateString, updatedOf } from './dates.js';
 
 // Blank (null) until set once in Settings > Body goals: no personal numbers in the code (v1.0.2).
 export const DEFAULT_BODY = {
@@ -50,11 +50,11 @@ export function cleanBody(raw, base = DEFAULT_BODY) {
 // Any number a day; `date` follows the "day starts at" rule like everything else.
 export function cleanWeighIn(e) {
   if (!e || typeof e !== 'object' || !isDateString(e.date) || !inRange(e.weight, 50, 700)) return null;
-  return { id: typeof e.id === 'string' && e.id ? e.id : newId('w'), date: e.date, at: typeof e.at === 'string' ? e.at : null, weight: round1(e.weight), note: cleanNote(e.note) };
+  return { id: typeof e.id === 'string' && e.id ? e.id : newId('w'), date: e.date, at: typeof e.at === 'string' ? e.at : null, weight: round1(e.weight), note: cleanNote(e.note), updatedAt: updatedOf(e) };
 }
 export function cleanWaist(e) {
   if (!e || typeof e !== 'object' || !isDateString(e.date) || !inRange(e.inches, 10, 90)) return null;
-  return { id: typeof e.id === 'string' && e.id ? e.id : newId('x'), date: e.date, at: typeof e.at === 'string' ? e.at : null, inches: round2(e.inches), note: cleanNote(e.note) };
+  return { id: typeof e.id === 'string' && e.id ? e.id : newId('x'), date: e.date, at: typeof e.at === 'string' ? e.at : null, inches: round2(e.inches), note: cleanNote(e.note), updatedAt: updatedOf(e) };
 }
 const byDate = (a, b) => a.date.localeCompare(b.date) || String(a.at || '').localeCompare(String(b.at || ''));
 export const cleanWeighIns = (raw) => (Array.isArray(raw) ? raw.map(cleanWeighIn).filter(Boolean).sort(byDate) : []);

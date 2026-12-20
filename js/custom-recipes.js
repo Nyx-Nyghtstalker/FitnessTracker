@@ -11,6 +11,7 @@
 import { RECIPES, CAT } from './recipes.js';
 import { NUTRITION } from './recipe-nutrition.js';
 import { SECTIONS } from './meals.js';
+import { updatedOf } from './dates.js';
 
 export const KINDS = [
   { id: 'dish', label: 'Dish' },
@@ -79,7 +80,7 @@ function cleanBody(r) {
     ingredients: Array.isArray(r.ingredients) ? r.ingredients.map(cleanIngredient).filter(Boolean).slice(0, LIMITS.ingredients) : [],
     steps: lines(r.steps, LIMITS.line * 2, LIMITS.steps),
     notes: lines(r.notes, LIMITS.line * 2, LIMITS.notes),
-    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : null,
+    updatedAt: updatedOf(r, r.createdAt),
   };
 }
 
@@ -131,7 +132,8 @@ export function findIn(data, id) {
 let counter = 0;
 export function newRecipeId(name, now = new Date()) {
   const slug = String(name || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'recipe';
-  return `my-${slug}-${now.getTime().toString(36).slice(-5)}${(counter++).toString(36)}`;
+  // The random tail keeps ids from two devices apart (merge sync, v1.1).
+  return `my-${slug}-${now.getTime().toString(36).slice(-5)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 4)}`;
 }
 
 // Check a draft from the form or the import box. Returns { recipe } or { error } with a plain message.

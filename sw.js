@@ -1,7 +1,7 @@
 // Offline support: cache every app file on install, serve from cache first.
 // To ship an update: bump CACHE_VERSION (and js/version.js). The phone picks up
 // the new sw.js next time the app is opened online, then shows "New version ready".
-const CACHE_VERSION = '1.0.3';
+const CACHE_VERSION = '1.1.0';
 const CACHE = `fitness-${CACHE_VERSION}`;
 const ASSETS = [
   './',
@@ -28,6 +28,7 @@ const ASSETS = [
   './js/session-ui.js',
   './js/storage.js',
   './js/summary.js',
+  './js/sync.js',
   './js/timer.js',
   './js/today.js',
   './js/train-ui.js',
@@ -43,7 +44,17 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon.svg',
+  './recipe-prompt.txt',
 ];
+
+// The app shell answers page loads of the app itself only. Any other page (the
+// recipe prompt, v1.1) is served as the file it is: before v1.1 every page load
+// got the app shell, so the old guide link opened an empty app screen.
+const isAppPage = (url) => {
+  const scope = new URL(self.registration.scope);
+  const path = url.pathname;
+  return path === scope.pathname || path === `${scope.pathname}index.html`;
+};
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -64,7 +75,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  if (req.mode === 'navigate') {
+  if (req.mode === 'navigate' && isAppPage(new URL(req.url))) {
     // Any page load gets the app shell, online or not.
     event.respondWith(caches.match('./index.html').then((hit) => hit || fetch(req)));
     return;

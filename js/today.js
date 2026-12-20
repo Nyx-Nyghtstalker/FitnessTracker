@@ -6,8 +6,11 @@ import { addDays, isDateString, parseDate, weekStart } from './dates.js';
 import * as M from './meals.js';
 import { checkDue } from './body.js';
 import { weeklyTarget } from './workouts.js';
+import { backupNudge, backupNudgeText } from './storage.js';
 
 const fmtDay = (d) => parseDate(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+const shortDay = (d) => parseDate(d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const PREFILL_NAMES = { steps: 'steps', protein: 'protein', water: 'water', energy: 'energy', knee: 'knee pain' };
 const one = (x) => (Math.round(x * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 // ctx: { getData(), update(fn) -> data, today: 'YYYY-MM-DD', arg: hash argument }
@@ -106,6 +109,42 @@ export function renderToday(app, ctx) {
   const field = (label, control, extra) =>
     h('div', { class: 'field' }, h('div', { class: 'field-label' }, label, extra || null), control);
 
+  // One-tap check-in (v1.1): fill the empty fields from the last check-in.
+  const prefill = () => {
+    const data = ctx.getData();
+    const last = C.lastCheckinBefore(data, date);
+    if (!last) return null;
+    const cur = current();
+    const fields = C.PREFILL_FIELDS.filter((f) => cur[f] == null && last.checkin[f] != null);
+    if (!fields.length) return null;
+    const names = fields.map((f) => PREFILL_NAMES[f]);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+    return h('div', { class: 'prefill', id: 'prefill' },
+      h('button', { type: 'button', class: 'btn ghost', id: 'prefill-btn', onclick: () => {
+        const before = ctx.getData().checkins?.[date] || null;
+        ctx.update((d) => C.prefillFromLast(d, date).data);
+        ctx.redraw();
+        ctx.toast('Filled in from your last check-in.', { label: 'Undo', fn: () => { ctx.update((d) => C.restoreCheckin(d, date, before)); ctx.redraw(); } });
+      } }, `Same as ${shortDay(last.date)}`),
+      h('small', { class: 'muted' }, `Fills ${list}. Then change only what\u2019s different.`));
+  };
+
+  // Backup nudge (v1.1): a gentle line after 7 days without a backup. Tap saves one; × hides it for a week.
+  const nudge = date === today ? backupNudge(ctx.getData()) : null;
+  const nudgeEl = nudge && ctx.backup ? h('div', { class: 'nudge', id: 'backup-nudge' },
+    h('button', { type: 'button', class: 'nudge-go', id: 'backup-nudge-go', onclick: () => ctx.backup() }, backupNudgeText(nudge)),
+    h('button', { type: 'button', class: 'nudge-off', 'aria-label': 'Not now', onclick: () => {
+      ctx.update((d) => ({ ...d, backupNudgeOffAt: new Date().toISOString() }));
+      document.getElementById('backup-nudge')?.remove();
+    } }, '×')) : null;
+
+  // Launchpad (v1.1): the three things done most, one tap each.
+  const launch = (id, href, icon, label) => h('a', { class: 'launch', id, href }, h('span', { class: 'icon', 'aria-hidden': 'true' }, icon), label);
+  const launchpad = date === today ? h('nav', { class: 'launchpad', 'aria-label': 'Quick start' },
+    launch('go-meal', '#/meals', '🍽️', 'Log meal'),
+    launch('go-workout', ctx.getData().sessionDraft ? '#/session' : '#/train', '💪', ctx.getData().sessionDraft ? 'Resume workout' : 'Start workout'),
+    launch('go-stretch', '#/stretch', '🧘', 'Stretch')) : null;
+
   const weekEl = h('section', { class: 'panel week-view', 'aria-label': 'Week view' });
   // Collapsed to one line by default so the check-in stays near the top; tap to open.
   const foodEl = h('details', { class: 'panel food', id: 'food' });
@@ -125,8 +164,11 @@ export function renderToday(app, ctx) {
     date === today && checkDue(ctx.getData(), today)
       ? h('a', { class: 'check-due', id: 'check-due', href: '#/body' }, '4-week check-in ready')
       : null,
-    foodEl,
-    h('section', { class: 'panel checkin' },
+    nudgeEl,
+    launchpad,
+    // The check-in sits right under the launchpad (v1.1); the food line follows it.
+    h('section', { class: 'panel checkin', id: 'checkin' },
+      prefill(),
       field('Workout', h('div', {}, chips('workout', C.WORKOUTS, { cols: 3 }),
         (ctx.getData().sessions || []).some((s) => s.date === date && (s.quick ? '10min' : s.workout) === c.workout)
           ? h('small', { class: 'field-hint muted', id: 'workout-auto' }, 'Filled in from your workout log.') : null)),
@@ -145,6 +187,7 @@ export function renderToday(app, ctx) {
       field('Knee pain', chips('knee', Array.from({ length: 11 }, (_, n) => ({ id: n, label: String(n) })), { cols: 6 }),
         h('small', { class: 'muted' }, ' 0 none · 10 worst')),
       field(h('label', { for: 'f-note' }, 'Note'), note)),
+    foodEl,
     weekEl,
   ].filter(Boolean));
   renderWeek();

@@ -8,6 +8,13 @@ export function localDate(d = new Date()) {
 
 export const isDateString = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
+// When an entry last changed (v1.1, merge sync: the newer copy wins). Older data has no
+// updatedAt, so it falls back to when the entry was made, then to the start of its day.
+export function updatedOf(e, ...fallbacks) {
+  for (const v of [e?.updatedAt, ...fallbacks, e?.at]) if (typeof v === 'string' && v) return v;
+  return isDateString(e?.date) ? `${e.date}T00:00:00.000Z` : '1970-01-01T00:00:00.000Z';
+}
+
 export function parseDate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d);

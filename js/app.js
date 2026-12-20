@@ -15,18 +15,31 @@ import { renderTrain, renderLevels, renderSkills, renderHistory } from './train-
 import { renderSession, stopSession } from './session-ui.js';
 import * as W from './workouts.js';
 import * as K from './calendar.js';
+import * as Y from './sync.js';
+import * as P from './photos.js';
 
 const app = document.getElementById('app');
 const nav = document.getElementById('nav');
 let data = S.load(localStorage);
+let saved = structuredClone(data); // the data as last saved, to see what changed (merge sync, v1.1)
 let player = null; // active routine session, see startPlayer()
 
+// Every save stamps what changed since the last one (js/sync.js), so a later merge
+// knows which copy is newer.
 function persist() {
+  data = Y.stampChanges(saved, data);
   try {
     S.save(localStorage, data);
+    saved = structuredClone(data);
   } catch {
     toast("Couldn't save. Your phone may be out of space.");
   }
+}
+
+// Replace the data wholesale (restore, merge, undo): nothing in it counts as a new change.
+function setData(next) {
+  data = next;
+  saved = structuredClone(next);
 }
 
 // A short message at the bottom. With an action (e.g. Undo) it stays a bit longer.
@@ -67,6 +80,7 @@ function route() {
     toast,
     device,
     redraw: route,
+    backup: exportBackup,
   };
   if (page === 'train' || page === 'stretch') {
     renderTrain(app, ctx);
@@ -296,6 +310,7 @@ function renderSettings() {
   const last = data.lastBackupAt ? new Date(data.lastBackupAt) : null;
   const daysSince = last ? Math.floor((Date.now() - last) / 86400000) : null;
   const fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: onImportFile });
+  const mergeInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'merge-file', onchange: onMergeFile });
   app.append(
     h('header', { class: 'page-head' }, h('h1', {}, 'Settings')),
     // Spread, not null: native append would print "null".
@@ -320,10 +335,14 @@ function renderSettings() {
         'Your data lives only on this phone. iPhone can clear web app data, so save a backup to Files or iCloud Drive now and then. Progress photos have their own backup (Body > Progress photos).'),
       h('p', {}, last ? `Last backup: ${daysSince === 0 ? 'today' : daysSince === 1 ? 'yesterday' : `${daysSince} days ago`}.` : 'No backup yet.'),
       h('button', { class: 'btn', onclick: exportBackup }, 'Save backup'),
-      h('button', { class: 'btn ghost', onclick: () => fileInput.click() }, 'Restore from backup'),
+      h('div', { class: 'btn-pair' },
+        h('button', { class: 'btn ghost', id: 'restore-btn', onclick: () => fileInput.click() }, 'Restore from backup'),
+        h('button', { class: 'btn ghost', id: 'merge-btn', onclick: () => mergeInput.click() }, 'Merge backup')),
+      h('p', { class: 'muted small-print', id: 'merge-note' }, 'Restore replaces everything here with the file. Merge adds what the file has and this device doesn\u2019t, and where both have the same entry keeps the newer one. Merge never deletes anything, so you can move data between your phone and computer both ways. A photo backup can be merged here too.'),
       fileInput,
+      mergeInput,
       localStorage.getItem(S.UNDO_KEY)
-        ? h('button', { class: 'btn link', onclick: onUndoImport }, 'Undo last restore')
+        ? h('button', { class: 'btn link', id: 'undo-restore', onclick: onUndoImport }, 'Undo last restore or merge')
         : null),
     h('section', { class: 'panel' },
       h('h2', {}, 'Check-in'),
@@ -530,7 +549,7 @@ async function onImportFile(e) {
     const { exportedAt, data: incoming } = S.parseBackup(text);
     const when = exportedAt ? new Date(exportedAt).toLocaleString() : 'an unknown date';
     if (!confirm(`Replace the data on this phone with the backup from ${when}?\n\n(${Object.keys(incoming.checkins).length} check-ins, ${incoming.meals.length} meals, ${incoming.weighIns.length} weigh-ins, ${incoming.waists.length} waist measurements, ${incoming.sessions.length} workouts, ${incoming.stretchLog.length} stretch sessions. You can undo this.)`)) return;
-    data = S.importBackup(localStorage, text).data;
+    setData(S.importBackup(localStorage, text).data);
     toast('Backup restored.');
     route();
   } catch (err) {
@@ -541,10 +560,58 @@ async function onImportFile(e) {
 function onUndoImport() {
   const restored = S.undoImport(localStorage);
   if (restored) {
-    data = restored;
-    toast('Restore undone.');
+    setData(restored);
+    toast('Undone. Your data is back as it was.');
   }
   route();
+}
+
+// ---------- merge sync (v1.1, D-039) ----------
+async function onMergeFile(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const text = await file.text();
+    let kind = null;
+    try { kind = JSON.parse(text)?.kind; } catch { /* parseBackup explains */ }
+    if (kind === P.PHOTO_BACKUP_KIND) return await mergePhotos(text);
+    const { exportedAt, data: incoming } = S.parseBackup(text);
+    const result = Y.mergeData(data, incoming);
+    if (!result.totalAdded && !result.totalUpdated) { toast(Y.mergeSummary(result)); return; }
+    const when = exportedAt ? new Date(exportedAt).toLocaleString() : 'an unknown date';
+    if (!confirm(`Merge the backup from ${when} into this device?\n\n${Y.mergeSummary(result)}\n\nYou can undo this.`)) return;
+    setData(S.applyMerged(localStorage, result.data));
+    route();
+    toast(`Merged: ${result.totalAdded} added, ${result.totalUpdated} updated.`, { label: 'Undo', fn: onUndoImport });
+  } catch (err) {
+    toast(err.message || "Couldn't read that file.");
+  }
+}
+
+// A photo backup: add missing photos, and where both have the same date and pose keep the newer.
+async function mergePhotos(text) {
+  const { exportedAt, photos } = P.parsePhotoBackup(text);
+  let existing;
+  try { existing = await P.allPhotos(); } catch { toast('Photo storage isn\u2019t available here.'); return; }
+  const plan = Y.planPhotoMerge(existing, photos);
+  if (!plan.add.length && !plan.replace.length) { toast('Nothing new: every photo in that backup is already here.'); return; }
+  const when = exportedAt ? new Date(exportedAt).toLocaleString() : 'an unknown date';
+  if (!confirm(`Merge the photo backup from ${when}?\n\n${plan.add.length} added, ${plan.replace.length} updated (the backup's photo was newer). Nothing here is deleted.\n\nYou can undo this until you leave this screen.`)) return;
+  const before = existing.filter((p) => plan.replace.some((r) => r.id === p.id));
+  try {
+    for (const p of [...plan.add, ...plan.replace]) await P.savePhoto(p, p.bytes);
+  } catch (err) {
+    toast(err?.name === 'QuotaExceededError' ? 'The phone is out of space for photos.' : 'Couldn\u2019t save every photo.');
+    return;
+  }
+  toast(`Photos merged: ${plan.add.length} added, ${plan.replace.length} updated.`, { label: 'Undo', fn: async () => {
+    try {
+      for (const p of plan.add) await P.deletePhoto(p.id);
+      for (const p of before) await P.savePhoto(p, p.bytes);
+      toast('Photo merge undone.');
+    } catch { toast('Couldn\u2019t undo every photo.'); }
+  } });
 }
 
 // ---------- service worker & storage protection ----------

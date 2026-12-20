@@ -1,7 +1,7 @@
 // Workout log: the plan's ramp-up, building a session, the session in progress,
 // saving it (which fills the day's check-in), level-up hints, the knee rule and
 // personal bests. Pure functions, no DOM. The plan itself is in workout-plan.js.
-import { addDays, isDateString, parseDate, weekStart, localDate } from './dates.js';
+import { addDays, isDateString, parseDate, weekStart, localDate, updatedOf } from './dates.js';
 import * as P from './workout-plan.js';
 import { getCheckin, setField, COUNTS_AS_WORKOUT, DEFAULT_WEEKLY_TARGET } from './checkin.js';
 
@@ -123,7 +123,7 @@ export function cleanHold(h) {
   const ex = P.EXERCISES[h?.ex];
   if (!ex || !ex.skill || !isDateString(h.date) || !(Number.isInteger(h.value) && h.value > 0 && h.value <= 3600)) return null;
   const level = h.ex === 'lsit' && Number.isInteger(h.level) && h.level >= 0 && h.level < P.LSIT.steps.length ? h.level : 0;
-  return { id: typeof h.id === 'string' && h.id ? h.id : newId('h'), date: h.date, at: typeof h.at === 'string' ? h.at : null, ex: h.ex, level, value: h.value };
+  return { id: typeof h.id === 'string' && h.id ? h.id : newId('h'), date: h.date, at: typeof h.at === 'string' ? h.at : null, ex: h.ex, level, value: h.value, updatedAt: updatedOf(h) };
 }
 export const cleanHolds = (raw) => (Array.isArray(raw) ? raw.map(cleanHold).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date) || String(a.at).localeCompare(String(b.at))) : []);
 export function addHold(data, { ex, level, value, date }, now = new Date()) {
@@ -299,6 +299,7 @@ export function cleanSession(s) {
     knee: Number.isInteger(s.knee) && s.knee >= 0 && s.knee <= 10 ? s.knee : null,
     note: typeof s.note === 'string' ? s.note.slice(0, 1000) : '',
     entries,
+    updatedAt: updatedOf(s, s.endedAt),
   };
 }
 const bySessionTime = (a, b) => a.date.localeCompare(b.date) || String(a.at || '').localeCompare(String(b.at || ''));

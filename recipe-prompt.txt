@@ -1,0 +1,25 @@
+Give me a recipe for: [WHAT YOU WANT, e.g. a high-protein chicken stir-fry for 4]
+
+Write it in exactly this plain-text format, with nothing before or after it:
+
+Recipe: <name>
+Type: <dish, shake or add-on>
+Style: <cuisine, e.g. Chinese>
+Portions: <whole number>
+Per portion: <calories> kcal, <protein> g protein, <carbs> g carbs, <fat> g fat
+
+Ingredients:
+- <amount> <unit> <ingredient>, <prep note>
+
+Steps:
+1. <step>
+
+Notes:
+- <optional tip>
+
+Rules:
+- Numbers are for ONE portion, worked out from USDA values for the ingredients.
+- Put the amount first on each ingredient line (e.g. "1 1/2 lb chicken thighs, cut up", "2 tbsp soy sauce", "3 bell peppers, sliced"). Use lb, oz, cup, tbsp, tsp, g, can, clove or no unit for whole items.
+- Put anything after the ingredient's name behind a comma, so the shopping list can add up the same ingredient across recipes.
+- Lines without an amount are fine for things like "Salt and pepper to taste".
+- My daily targets: [YOUR CALORIE AND PROTEIN TARGETS, or delete this line].
