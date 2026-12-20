@@ -1,5 +1,6 @@
 // All app data lives in one JSON blob in localStorage on the phone.
 // Backup = that blob wrapped with a small header, exported as a .json file.
+import { cleanVoice } from './voices.js';
 import { localDate, logicalDay, addDays, parseDate, isDateString, DEFAULT_DAY_START_HOUR, isValidStartHour } from './dates.js';
 import { cleanCheckins, DEFAULT_WEEKLY_TARGET } from './checkin.js';
 import { cleanMeals, cleanShopping, cleanTargets } from './meals.js';
@@ -32,7 +33,7 @@ export function defaultData() {
     shopping: { counts: {}, ticked: [], hidePantry: false }, // counts: recipe id -> batches
     weighIns: [], // { id, date, at, weight (lb), note }
     waists: [], // { id, date, at, inches, note }
-    settings: { sound: true, speak: false, weeklyTarget: DEFAULT_WEEKLY_TARGET, dayStartHour: DEFAULT_DAY_START_HOUR, targets: cleanTargets(), body: cleanBody(), ...cleanWorkoutSettings(), reminders: cleanReminderSettings(), setupDone: false },
+    settings: { sound: true, speak: false, weeklyTarget: DEFAULT_WEEKLY_TARGET, dayStartHour: DEFAULT_DAY_START_HOUR, targets: cleanTargets(), body: cleanBody(), ...cleanWorkoutSettings(), reminders: cleanReminderSettings(), setupDone: false, voice: null },
     checkSeenOn: null, // last day the 4-week check-in card was seen (v0.4.1)
     sessions: [], // saved workouts, see js/workouts.js cleanSession()
     levels: {}, // ladder key -> level index (missing = the plan's starting level)
@@ -63,6 +64,7 @@ export function normalize(raw) {
   Object.assign(settings, cleanWorkoutSettings(settings));
   settings.reminders = cleanReminderSettings(settings.reminders); // calendar reminders (v1.0.1)
   settings.setupDone = settings.setupDone === true; // first-run setup finished (v1.0.2)
+  settings.voice = cleanVoice(settings.voice); // spoken voice, a voiceURI or null = best available (v1.0.3)
   return {
     ...base,
     ...raw,

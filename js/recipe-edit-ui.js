@@ -124,5 +124,6 @@ export function renderImport(app, ctx) {
     h('details', { class: 'panel' },
       h('summary', {}, 'The format'),
       h('pre', { class: 'format' }, C.FORMAT_HELP),
-      h('p', { class: 'muted small-print' }, 'To ask Claude for one: “Give me a recipe for … in this format”, and paste the format above. The full guide with a ready-made prompt is docs/RECIPE-IMPORT.md.')));
+      h('p', { class: 'muted small-print' }, 'To ask Claude for one: “Give me a recipe for … in this format”, and paste the format above. ',
+        h('a', { href: 'docs/RECIPE-IMPORT.md', id: 'import-guide', target: '_blank', rel: 'noopener' }, 'The full guide, with a ready-made prompt'), '.')));
 }

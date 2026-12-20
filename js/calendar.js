@@ -63,18 +63,27 @@ export function nextInCycle(anchor, every, from) {
   return addDays(anchor, Math.ceil(gap / every) * every);
 }
 
+// Plan start from Settings, or today if it isn't set.
+const planStartOf = (data, today) => (data.settings?.planStart && isDateString(data.settings.planStart) ? data.settings.planStart : today);
+
+// First day any reminder may fall on (v1.0.3): the plan start, or today once the plan has started.
+export const firstDay = (data, today) => { const p = planStartOf(data, today); return p > today ? p : today; };
+
 // When the 2-weekly and 4-weekly series start, following the app's own rules:
 // waist 14 days after the last measurement; the check-in every 28 days from 4 weeks
-// after the first weigh-in. With nothing logged yet, both count from the plan start.
+// after the first weigh-in. With nothing logged yet, or a plan that hasn't started
+// yet (v1.0.3), both count from the plan start. Never before the plan start.
 export function cycleStarts(data, today) {
-  const waists = (data.waists || []).filter((x) => x.date <= today);
-  const weighIns = (data.weighIns || []).filter((w) => w.date <= today);
-  const planStart = data.settings?.planStart && isDateString(data.settings.planStart) ? data.settings.planStart : today;
+  const planStart = planStartOf(data, today);
+  const from = firstDay(data, today);
+  const started = planStart <= today;
+  const waists = started ? (data.waists || []).filter((x) => x.date <= today) : [];
+  const weighIns = started ? (data.weighIns || []).filter((w) => w.date <= today) : [];
   const waistAnchor = waists.length ? addDays(waists[waists.length - 1].date, WAIST_EVERY_DAYS) : planStart;
   const checkAnchor = addDays(weighIns.length ? weighIns[0].date : planStart, CHECK.weeks * 7);
   return {
-    waist: nextInCycle(waistAnchor, WAIST_EVERY_DAYS, today),
-    check: nextInCycle(checkAnchor, CHECK.weeks * 7, today),
+    waist: nextInCycle(waistAnchor, WAIST_EVERY_DAYS, from),
+    check: nextInCycle(checkAnchor, CHECK.weeks * 7, from),
   };
 }
 
@@ -83,8 +92,9 @@ export function cycleStarts(data, today) {
 export function planEvents(data, today, choices = cleanReminderSettings(data.settings?.reminders)) {
   const events = [];
   const starts = cycleStarts(data, today);
-  const planStart = data.settings?.planStart || today;
-  const week = planWeek(planStart, today);
+  const planStart = planStartOf(data, today);
+  const from = firstDay(data, today); // never before the plan start (v1.0.3)
+  const week = planWeek(planStart, from);
   for (const r of REMINDERS) {
     const c = choices[r.id];
     if (!c?.on) continue;
@@ -95,13 +105,13 @@ export function planEvents(data, today, choices = cleanReminderSettings(data.set
       const stage2From = addDays(planStart, (STAGE_2_WEEK - 1) * 7);
       if (week < STAGE_2_WEEK) {
         const until = addDays(stage2From, -1);
-        events.push({ ...base, uid: 'workout-stage1', start: firstOn(today, WORKOUT_DAYS[1]), rrule: `FREQ=WEEKLY;BYDAY=${WORKOUT_DAYS[1].join(',')};UNTIL=${compact(until)}T235959Z`, note: `Plan weeks 1–4: ${WORKOUT_DAYS[1].join(', ')}` });
+        events.push({ ...base, uid: 'workout-stage1', start: firstOn(from, WORKOUT_DAYS[1]), rrule: `FREQ=WEEKLY;BYDAY=${WORKOUT_DAYS[1].join(',')};UNTIL=${compact(until)}T235959Z`, note: `Plan weeks 1–4: ${WORKOUT_DAYS[1].join(', ')}` });
         events.push({ ...base, uid: 'workout-stage2', start: firstOn(stage2From, WORKOUT_DAYS[2]), rrule: `FREQ=WEEKLY;BYDAY=${WORKOUT_DAYS[2].join(',')}`, note: 'Plan week 5 on' });
       } else {
-        events.push({ ...base, uid: 'workout-stage2', start: firstOn(today, WORKOUT_DAYS[2]), rrule: `FREQ=WEEKLY;BYDAY=${WORKOUT_DAYS[2].join(',')}`, note: 'Plan week 5 on' });
+        events.push({ ...base, uid: 'workout-stage2', start: firstOn(from, WORKOUT_DAYS[2]), rrule: `FREQ=WEEKLY;BYDAY=${WORKOUT_DAYS[2].join(',')}`, note: 'Plan week 5 on' });
       }
     } else if (r.days) {
-      events.push({ ...base, uid: r.id, start: firstOn(today, r.days), rrule: `FREQ=WEEKLY;BYDAY=${r.days.join(',')}` });
+      events.push({ ...base, uid: r.id, start: firstOn(from, r.days), rrule: `FREQ=WEEKLY;BYDAY=${r.days.join(',')}` });
     } else {
       events.push({ ...base, uid: r.id, start: starts[r.id], rrule: `FREQ=DAILY;INTERVAL=${r.every}` });
     }

@@ -10,6 +10,7 @@ import { renderRecipeForm, renderImport } from './recipe-edit-ui.js';
 import { cleanTargets } from './meals.js';
 import { renderBody, renderPhotos, bodyGoalsSection } from './body-ui.js';
 import { createDevice } from './device.js';
+import * as V from './voices.js';
 import { renderTrain, renderLevels, renderSkills, renderHistory } from './train-ui.js';
 import { renderSession, stopSession } from './session-ui.js';
 import * as W from './workouts.js';
@@ -280,6 +281,8 @@ function primeForPlayback() {
 
 const device = createDevice(() => data.settings);
 const { audio, say, wakeLock } = device;
+// iOS can load its voice list late: refill the Settings picker whenever it changes.
+device.voices.onChange(() => document.getElementById('voice-pick')?.refill?.());
 
 // ---------- settings & backup ----------
 function renderSettings() {
@@ -363,7 +366,8 @@ function renderSettings() {
     h('section', { class: 'panel' },
       h('h2', {}, 'Timer'),
       toggle('sound', 'Beeps', "Muted when your iPhone's silent switch is on."),
-      toggle('speak', 'Say stretch names aloud')),
+      toggle('speak', 'Say stretch names aloud'),
+      voicePicker()),
     h('section', { class: 'panel' },
       h('h2', {}, 'About'),
       h('p', { class: 'muted' }, `Version ${VERSION}`),
@@ -371,6 +375,31 @@ function renderSettings() {
       h('p', { class: 'muted' }, 'Stretches here are general suggestions, not medical advice. Stop anything that hurts.')),
   );
   storageStatus();
+}
+
+// ---------- spoken voice (v1.0.3, D-037) ----------
+function voicePicker() {
+  const select = h('select', { id: 'voice-pick', 'aria-label': 'Voice',
+    onchange: (e) => { data.settings.voice = e.target.value || null; persist(); } });
+  const status = h('small', { class: 'muted block', id: 'voice-status' }, '');
+  select.refill = () => {
+    const list = device.voices.list();
+    const saved = data.settings.voice;
+    const best = list[0];
+    select.replaceChildren(
+      h('option', { value: '', selected: !saved }, best ? `Best available (${V.voiceLabel(best).split(' · ')[0]})` : 'Phone default'),
+      ...list.map((v) => h('option', { value: v.voiceURI, selected: v.voiceURI === saved }, V.voiceLabel(v))));
+    // The saved voice is gone (deleted from the phone): say so; speech falls back to the best one.
+    const missing = saved && list.length && !list.some((v) => v.voiceURI === saved);
+    status.textContent = !list.length ? 'Loading voices… (none offered yet)' : missing ? 'Your chosen voice is no longer on this phone, so the best available one is used.' : '';
+  };
+  select.refill();
+  return h('div', { class: 'voice-pick' },
+    h('label', { class: 'row', for: 'voice-pick' },
+      h('span', {}, 'Voice', status),
+      select),
+    h('button', { type: 'button', class: 'btn', id: 'voice-test', onclick: () => say('Hip flexor stretch, left side. Up next: hamstring stretch.', select.value || data.settings.voice) }, 'Test voice'),
+    h('p', { class: 'muted small-print', id: 'voice-note' }, 'For a more natural voice, download an Enhanced or Premium voice in iPhone Settings > Accessibility > Spoken Content > Voices > English.'));
 }
 
 // ---------- calendar reminders (v1.0.1, D-035) ----------

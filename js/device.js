@@ -3,6 +3,8 @@
 // iOS only lets audio, speech and wake lock start inside a real tap, so callers
 // run audio.unlock() / wakeLock.on() synchronously in their click handlers.
 
+import { rankVoices, pickVoice } from './voices.js';
+
 export function createDevice(getSettings) {
   const audio = {
     ctx: null,
@@ -32,10 +34,25 @@ export function createDevice(getSettings) {
     },
   };
 
-  function say(text) {
+  // Voices (v1.0.3, D-037). iOS can return an empty list at first and fill it
+  // later, so the list is re-read on every voiceschanged event.
+  const voices = {
+    list() {
+      try { return rankVoices(window.speechSynthesis?.getVoices?.() || []); } catch { return []; }
+    },
+    onChange(fn) {
+      try { window.speechSynthesis?.addEventListener?.('voiceschanged', fn); } catch { /* ignore */ }
+      return () => { try { window.speechSynthesis?.removeEventListener?.('voiceschanged', fn); } catch { /* ignore */ } };
+    },
+  };
+  // Every spoken line goes through here, with the saved voice or the best English fallback.
+  function say(text, voiceUri = getSettings().voice) {
     try {
       window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+      const u = new SpeechSynthesisUtterance(text);
+      const v = pickVoice(voices.list(), voiceUri);
+      if (v) { u.voice = v; u.lang = v.lang; }
+      window.speechSynthesis.speak(u);
     } catch { /* ignore */ }
   }
 
@@ -55,5 +72,5 @@ export function createDevice(getSettings) {
     },
   };
 
-  return { audio, say, wakeLock };
+  return { audio, say, voices, wakeLock };
 }
